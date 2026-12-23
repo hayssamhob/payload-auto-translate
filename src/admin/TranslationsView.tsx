@@ -71,7 +71,7 @@ const COPY: Record<
     emptyFiltered: 'Aucun champ ne correspond aux filtres sélectionnés.',
     statuses: {
       missing: 'Manquant',
-      stale_auto: 'Auto à jour',
+      stale_auto: 'Auto obsolète',
       manual_outdated: 'À relire',
       manual: 'Manuel',
       auto: 'Auto',
@@ -125,6 +125,9 @@ export const TranslationsView: React.FC<TranslationsViewProps> = ({
   const apiRoot = `/api${apiBasePath.startsWith('/') ? apiBasePath : `/${apiBasePath}`}`.replace(/\/+$/, '')
 
   const [report, setReport] = useState<TranslationReportResponse | null>(null)
+  const [sectionOptions, setSectionOptions] = useState<
+    Array<{ slug: string; label: string; totalDocs: number }>
+  >([])
   const [error, setError] = useState<string | null>(null)
   const [selectedSlug, setSelectedSlug] = useState<string>('')
   const [busyDoc, setBusyDoc] = useState<string | null>(null)
@@ -167,6 +170,15 @@ export const TranslationsView: React.FC<TranslationsViewProps> = ({
         })
       } else {
         setReport(data)
+        if (!opts?.slug && Array.isArray((data as TranslationReportResponse).sections)) {
+          setSectionOptions(
+            (data as TranslationReportResponse).sections.map((s) => ({
+              slug: s.slug,
+              label: s.label,
+              totalDocs: s.totalDocs,
+            })),
+          )
+        }
       }
     },
     [apiRoot],
@@ -292,7 +304,7 @@ export const TranslationsView: React.FC<TranslationsViewProps> = ({
           )}
         </div>
 
-        {report && report.sections.length > 1 && (
+        {report && sectionOptions.length > 1 && (
           <select
             value={selectedSlug}
             onChange={(e) => setSelectedSlug(e.target.value)}
@@ -306,7 +318,7 @@ export const TranslationsView: React.FC<TranslationsViewProps> = ({
             }}
           >
             <option value="">{t.allSections}</option>
-            {report.sections.map((s) => (
+            {sectionOptions.map((s) => (
               <option key={s.slug} value={s.slug}>
                 {s.label} ({s.totalDocs})
               </option>

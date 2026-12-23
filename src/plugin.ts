@@ -229,7 +229,7 @@ export const autoTranslatePlugin =
 
         if (options.mode === 'sync') {
           try {
-            await translateEntity({
+            const result = await translateEntity({
               payload: req.payload,
               options,
               entity: meta,
@@ -237,6 +237,9 @@ export const autoTranslatePlugin =
               sourceLocale,
               req,
             })
+            if (result.updatedAt) {
+              return { ...doc, updatedAt: result.updatedAt }
+            }
           } catch (err) {
             req.payload.logger?.warn?.(
               `[auto-translate] collection:${col.slug}/${doc.id}: ${err instanceof Error ? err.message : String(err)}`,
@@ -305,13 +308,16 @@ export const autoTranslatePlugin =
 
         if (options.mode === 'sync') {
           try {
-            await translateEntity({
+            const result = await translateEntity({
               payload: req.payload,
               options,
               entity: meta,
               sourceLocale,
               req,
             })
+            if (result.updatedAt && doc && typeof doc === 'object') {
+              return { ...(doc as Record<string, unknown>), updatedAt: result.updatedAt }
+            }
           } catch (err) {
             req.payload.logger?.warn?.(
               `[auto-translate] global:${glob.slug}: ${err instanceof Error ? err.message : String(err)}`,

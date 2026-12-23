@@ -133,6 +133,7 @@ export interface TranslateExecutionResult {
   targetLocales: string[]
   skippedStale?: boolean
   metaUpdated?: boolean
+  updatedAt?: string
 }
 
 function getDocTitle(doc: Record<string, unknown>, locales: string[]): string {
@@ -354,8 +355,9 @@ export async function translateEntity(params: {
     }
   }
 
+  let updatedAt: string | undefined
   if (entity.kind === 'collection') {
-    await payload.update({
+    const updated = (await payload.update({
       collection: entity.slug as never,
       id: id as never,
       locale: 'all' as never,
@@ -364,9 +366,12 @@ export async function translateEntity(params: {
       overrideAccess: true,
       context: SKIP_CONTEXT,
       ...(req ? { req } : {}),
-    })
+    })) as Record<string, unknown> | undefined
+    if (updated && typeof updated.updatedAt === 'string') {
+      updatedAt = updated.updatedAt
+    }
   } else {
-    await payload.updateGlobal({
+    const updated = (await payload.updateGlobal({
       slug: entity.slug as never,
       locale: 'all' as never,
       data: patchData as never,
@@ -374,7 +379,10 @@ export async function translateEntity(params: {
       overrideAccess: true,
       context: SKIP_CONTEXT,
       ...(req ? { req } : {}),
-    })
+    })) as Record<string, unknown> | undefined
+    if (updated && typeof updated.updatedAt === 'string') {
+      updatedAt = updated.updatedAt
+    }
   }
 
   if (fieldsTranslated > 0 && options.onTranslated) {
@@ -391,7 +399,7 @@ export async function translateEntity(params: {
     }
   }
 
-  return { fieldsTranslated, targetLocales, metaUpdated }
+  return { fieldsTranslated, targetLocales, metaUpdated, ...(updatedAt ? { updatedAt } : {}) }
 }
 
 /**
