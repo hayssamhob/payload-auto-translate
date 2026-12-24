@@ -86,4 +86,29 @@ describe('providers & async queue', () => {
     await new Promise((r) => setTimeout(r, 60))
     expect(runs).toEqual(['en', 'es'])
   })
+
+  it('AsyncTranslationQueue unions changedPaths across coalesced saves', async () => {
+    const captured: Array<string[] | undefined> = []
+    const queue = new AsyncTranslationQueue({
+      debounceMs: 20,
+      runTask: async (task) => {
+        captured.push(task.changedPaths)
+      },
+    })
+
+    queue.enqueue({
+      kind: 'global',
+      slug: 'navigation',
+      sourceLocale: 'en',
+      changedPaths: ['headerLinks[4].label'],
+    })
+    queue.enqueue({
+      kind: 'global',
+      slug: 'navigation',
+      sourceLocale: 'en',
+      changedPaths: ['footerColumns[0].heading'],
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(captured).toEqual([['headerLinks[4].label', 'footerColumns[0].heading']])
+  })
 })

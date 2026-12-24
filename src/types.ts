@@ -48,7 +48,7 @@ export type FieldTranslationStatus =
   | 'manual'
   | 'manual_outdated'
 
-export type TranslationReason = 'missing' | 'stale_auto' | 'identical_copy' | 'forced'
+export type TranslationReason = 'missing' | 'stale_auto' | 'source_edited' | 'identical_copy' | 'forced'
 
 export type AdminLanguage = 'en' | 'fr' | 'es'
 

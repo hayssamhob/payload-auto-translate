@@ -20,6 +20,7 @@ import {
   type TargetEntityMeta,
 } from './types.js'
 import {
+  diffChangedLocalizedPaths,
   hasFieldNamed,
   hasLocalizedTranslatableFields,
   TRANSLATION_META_FIELD_NAME,
@@ -171,6 +172,7 @@ export const autoTranslatePlugin =
             entity,
             id: task.id,
             sourceLocale: task.sourceLocale,
+            changedPaths: task.changedPaths,
             isAsync: true,
             onStaleDoc: () => {
               queue.enqueue(task)
@@ -205,7 +207,7 @@ export const autoTranslatePlugin =
       entities.push(meta)
       entityMap.set(`collection:${col.slug}`, meta)
 
-      const hook: CollectionAfterChangeHook = async ({ doc, req, context }) => {
+      const hook: CollectionAfterChangeHook = async ({ doc, previousDoc, req, context }) => {
         activePayload = req.payload
         attachAutoTranslateRuntime(req.payload, runtime)
         if (
@@ -227,6 +229,16 @@ export const autoTranslatePlugin =
             ? req.locale
             : undefined
 
+        const changedPaths =
+          sourceLocale && previousDoc && typeof previousDoc === 'object'
+            ? diffChangedLocalizedPaths(
+                meta.fields,
+                previousDoc as Record<string, unknown>,
+                doc as Record<string, unknown>,
+                options.skipFields,
+              )
+            : undefined
+
         if (options.mode === 'sync') {
           try {
             const result = await translateEntity({
@@ -235,6 +247,7 @@ export const autoTranslatePlugin =
               entity: meta,
               id: doc.id,
               sourceLocale,
+              changedPaths,
               req,
             })
             if (result.updatedAt) {
@@ -251,6 +264,7 @@ export const autoTranslatePlugin =
             slug: col.slug,
             id: doc.id,
             sourceLocale,
+            changedPaths,
           })
         }
         return doc
@@ -285,7 +299,7 @@ export const autoTranslatePlugin =
       entities.push(meta)
       entityMap.set(`global:${glob.slug}`, meta)
 
-      const hook: GlobalAfterChangeHook = async ({ doc, req, context }) => {
+      const hook: GlobalAfterChangeHook = async ({ doc, previousDoc, req, context }) => {
         activePayload = req.payload
         attachAutoTranslateRuntime(req.payload, runtime)
         if (
@@ -306,6 +320,20 @@ export const autoTranslatePlugin =
             ? req.locale
             : undefined
 
+        const changedPaths =
+          sourceLocale &&
+          previousDoc &&
+          typeof previousDoc === 'object' &&
+          doc &&
+          typeof doc === 'object'
+            ? diffChangedLocalizedPaths(
+                meta.fields,
+                previousDoc as Record<string, unknown>,
+                doc as Record<string, unknown>,
+                options.skipFields,
+              )
+            : undefined
+
         if (options.mode === 'sync') {
           try {
             const result = await translateEntity({
@@ -313,6 +341,7 @@ export const autoTranslatePlugin =
               options,
               entity: meta,
               sourceLocale,
+              changedPaths,
               req,
             })
             if (result.updatedAt && doc && typeof doc === 'object') {
@@ -328,6 +357,7 @@ export const autoTranslatePlugin =
             kind: 'global',
             slug: glob.slug,
             sourceLocale,
+            changedPaths,
           })
         }
         return doc

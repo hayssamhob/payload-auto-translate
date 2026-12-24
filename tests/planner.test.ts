@@ -2,8 +2,12 @@ import type { Field } from 'payload'
 import { describe, expect, it } from 'vitest'
 import { hashLocalizedValue } from '../src/lexical.js'
 import { classifyDocumentTranslations, planDocumentTranslations } from '../src/planner.js'
-import { ensureRequiredLocalizedFallbacks } from '../src/walker.js'
-import { collectLocalizedEntries, hasLocalizedTranslatableFields } from '../src/walker.js'
+import {
+  collectLocalizedEntries,
+  diffChangedLocalizedPaths,
+  ensureRequiredLocalizedFallbacks,
+  hasLocalizedTranslatableFields,
+} from '../src/walker.js'
 
 const sampleFields: Field[] = [
   { name: 'slug', type: 'text', localized: true },
@@ -201,5 +205,107 @@ describe('walker & planner state machine', () => {
     expect(res.touchedTopLevelFields).toEqual(['title'])
     expect(doc.title.en).toBe('Titre')
     expect(doc.title.es).toBe('Titre')
+  })
+
+  it('propagates edits on untracked pre-existing navbar rows via changedPaths without touching sibling rows', () => {
+    const navFields: Field[] = [
+      {
+        name: 'headerLinks',
+        type: 'array',
+        fields: [
+          { name: 'label', type: 'text', required: true, localized: true },
+          { name: 'href', type: 'text', required: true },
+        ],
+      },
+    ]
+    const prevEn = {
+      headerLinks: [
+        { id: 'r1', href: '/agenda', label: 'Agenda' },
+        { id: 'r2', href: '/music', label: 'Music' },
+        { id: 'r3', href: '/mastery', label: 'Memories & Videos' },
+      ],
+    }
+    const nextEn = {
+      headerLinks: [
+        { id: 'r1', href: '/agenda', label: 'Agenda' },
+        { id: 'r2', href: '/music', label: 'Music' },
+        { id: 'r3', href: '/mastery', label: 'Mastery' },
+      ],
+    }
+    const changed = diffChangedLocalizedPaths(navFields, prevEn, nextEn)
+    expect(changed).toEqual(['headerLinks[2].label'])
+
+    const fullDoc = {
+      headerLinks: [
+        { id: 'r1', href: '/agenda', label: { en: 'Agenda', fr: 'Agenda', es: 'Agenda' } },
+        { id: 'r2', href: '/music', label: { en: 'Music', fr: 'Répertoire', es: 'Repertorio' } },
+        {
+          id: 'r3',
+          href: '/mastery',
+          label: { en: 'Mastery', fr: 'Vidéos & Mémoires', es: 'Recuerdos y Videos' },
+        },
+      ],
+    }
+    const plan = planDocumentTranslations({
+      fields: navFields,
+      doc: fullDoc,
+      locales: ['en', 'fr', 'es'],
+      defaultSourceLocale: 'en',
+      preferredSourceLocale: 'en',
+      changedPaths: new Set(changed),
+    })
+
+    expect(plan.jobs.map((j) => `${j.entry.path}:${j.targetLocale}:${j.reason}`)).toEqual([
+      'headerLinks[2].label:fr:source_edited',
+      'headerLinks[2].label:es:source_edited',
+    ])
+  })
+
+  it('produces zero changedPaths when array rows are reordered without changing text', () => {
+    const navFields: Field[] = [
+      {
+        name: 'headerLinks',
+        type: 'array',
+        fields: [{ name: 'label', type: 'text', localized: true }],
+      },
+    ]
+    const prev = {
+      headerLinks: [
+        { id: 'a', label: 'Agenda' },
+        { id: 'b', label: 'Music' },
+      ],
+    }
+    const reordered = {
+      headerLinks: [
+        { id: 'b', label: 'Music' },
+        { id: 'a', label: 'Agenda' },
+      ],
+    }
+    expect(diffChangedLocalizedPaths(navFields, prev, reordered)).toEqual([])
+  })
+
+  it('still protects explicit manual:true overrides even when changedPaths includes the field', () => {
+    const doc = {
+      title: { en: 'New Title', fr: 'Traduction manuelle', es: 'Título anterior' },
+      translationMeta: [
+        {
+          p: 'title',
+          t: 'fr',
+          h: hashLocalizedValue('Old auto'),
+          s: 'en',
+          sh: hashLocalizedValue('Old Title'),
+          manual: true,
+        },
+      ],
+    }
+    const plan = planDocumentTranslations({
+      fields: sampleFields,
+      doc,
+      locales: ['en', 'fr', 'es'],
+      defaultSourceLocale: 'en',
+      preferredSourceLocale: 'en',
+      changedPaths: new Set(['title']),
+    })
+    expect(plan.jobs.map((j) => `${j.targetLocale}:${j.reason}`)).toEqual(['es:source_edited'])
   })
 })

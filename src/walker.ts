@@ -1,4 +1,5 @@
 import type { Field } from 'payload'
+import { hashLocalizedValue, isEmptyLocalized } from './lexical.js'
 import { DEFAULT_SKIP_FIELDS, type LocalizedEntry } from './types.js'
 
 export const TRANSLATION_META_FIELD_NAME = 'translationMeta'
@@ -223,4 +224,128 @@ export function ensureRequiredLocalizedFallbacks(
     }
   }
   return { filled, touchedTopLevelFields: Array.from(touched) }
+}
+
+function isSameLocalizedLeaf(prevVal: unknown, nextVal: unknown): boolean {
+  const prevEmpty = isEmptyLocalized(prevVal)
+  const nextEmpty = isEmptyLocalized(nextVal)
+  if (prevEmpty && nextEmpty) return true
+  if (prevEmpty !== nextEmpty) return false
+  return hashLocalizedValue(prevVal) === hashLocalizedValue(nextVal)
+}
+
+function diffFieldPaths(
+  field: Field,
+  prevContainer: Record<string, unknown> | undefined,
+  nextContainer: Record<string, unknown>,
+  path: string,
+  skipFields: Set<string>,
+  out: string[],
+): void {
+  if (field.type === 'tabs') {
+    for (const tab of field.tabs) {
+      if ('name' in tab && tab.name) {
+        const nextChild = asRecord(nextContainer[tab.name])
+        if (!nextChild) continue
+        const prevChild = prevContainer ? asRecord(prevContainer[tab.name]) : undefined
+        const childPath = path ? `${path}.${tab.name}` : tab.name
+        for (const f of tab.fields) {
+          diffFieldPaths(f, prevChild, nextChild, childPath, skipFields, out)
+        }
+      } else {
+        for (const f of tab.fields) {
+          diffFieldPaths(f, prevContainer, nextContainer, path, skipFields, out)
+        }
+      }
+    }
+    return
+  }
+  if (field.type === 'row' || field.type === 'collapsible') {
+    for (const f of field.fields) {
+      diffFieldPaths(f, prevContainer, nextContainer, path, skipFields, out)
+    }
+    return
+  }
+
+  const name = 'name' in field ? field.name : undefined
+  if (!name || skipFields.has(name)) return
+
+  const childPath = path ? `${path}.${name}` : name
+  const nextVal = nextContainer[name]
+  const prevVal = prevContainer ? prevContainer[name] : undefined
+
+  if (field.type === 'group') {
+    const nextGroup = asRecord(nextVal)
+    if (!nextGroup) return
+    const prevGroup = asRecord(prevVal)
+    for (const f of field.fields) {
+      diffFieldPaths(f, prevGroup, nextGroup, childPath, skipFields, out)
+    }
+    return
+  }
+
+  if (field.type === 'array' || field.type === 'blocks') {
+    if (!Array.isArray(nextVal)) return
+    const prevArr = Array.isArray(prevVal) ? prevVal : []
+    const prevById = new Map<string, Record<string, unknown>>()
+    for (const item of prevArr) {
+      const rec = asRecord(item)
+      if (rec && (typeof rec.id === 'string' || typeof rec.id === 'number')) {
+        prevById.set(String(rec.id), rec)
+      }
+    }
+
+    nextVal.forEach((item, i) => {
+      const nextRow = asRecord(item)
+      if (!nextRow) return
+      const rowId =
+        typeof nextRow.id === 'string' || typeof nextRow.id === 'number'
+          ? String(nextRow.id)
+          : undefined
+      const prevRow = rowId ? prevById.get(rowId) : asRecord(prevArr[i])
+
+      const childFields =
+        field.type === 'array'
+          ? field.fields
+          : field.blocks.find(
+              (b) =>
+                typeof b === 'object' &&
+                typeof nextRow.blockType === 'string' &&
+                b.slug === nextRow.blockType,
+            )?.fields
+
+      if (!childFields) return
+      for (const f of childFields) {
+        diffFieldPaths(f, prevRow, nextRow, `${childPath}[${i}]`, skipFields, out)
+      }
+    })
+    return
+  }
+
+  if (!('localized' in field) || !field.localized) return
+  if (!isTranslatableField(field, name, skipFields)) return
+  if (isEmptyLocalized(nextVal)) return
+  if (!isSameLocalizedLeaf(prevVal, nextVal)) {
+    out.push(childPath)
+  }
+}
+
+/**
+ * Compares single-locale `previousDoc` and `doc` from Payload's `afterChange` hook
+ * and returns the dotted paths of localized translatable fields whose value changed.
+ * Array and block rows are matched by `row.id` (falling back to index) so reordering
+ * rows without editing text does not trigger false re-translations.
+ */
+export function diffChangedLocalizedPaths(
+  fields: Field[],
+  previousDoc: Record<string, unknown> | undefined,
+  doc: Record<string, unknown>,
+  skipFields: Set<string> = new Set(DEFAULT_SKIP_FIELDS),
+): string[] {
+  if (!previousDoc) return []
+  const out: string[] = []
+  for (const field of fields) {
+    diffFieldPaths(field, previousDoc, doc, '', skipFields, out)
+  }
+  return Array.from(new Set(out))
 }

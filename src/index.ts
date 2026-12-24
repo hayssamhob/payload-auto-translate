@@ -34,6 +34,7 @@ export {
 } from './lexical.js'
 export {
   collectLocalizedEntries,
+  diffChangedLocalizedPaths,
   ensureRequiredLocalizedFallbacks,
   hasFieldNamed,
   hasLocalizedTranslatableFields,

@@ -146,6 +146,7 @@ export function planDocumentTranslations(params: {
   locales: string[]
   defaultSourceLocale: string
   preferredSourceLocale?: string
+  changedPaths?: ReadonlySet<string>
   skipFields?: Set<string>
   updateStaleAuto?: boolean
   translateIdenticalPhraseCopies?: boolean
@@ -155,6 +156,7 @@ export function planDocumentTranslations(params: {
   const updateStaleAuto = params.updateStaleAuto !== false
   const translateCopies = params.translateIdenticalPhraseCopies !== false
   const force = params.force === true
+  const changedPaths = params.changedPaths
 
   const entries = collectLocalizedEntries(params.fields, params.doc, skipFields)
   const nextMeta = cloneMeta(normalizeMetaList(params.doc.translationMeta))
@@ -205,6 +207,14 @@ export function planDocumentTranslations(params: {
       const meta = metaByKey.get(getMetaKey(entry.path, targetLocale))
 
       let reason: TranslationReason | null = null
+      const sourceEdited = Boolean(
+        updateStaleAuto &&
+          pref &&
+          pref !== 'all' &&
+          srcLocale === pref &&
+          changedPaths?.has(entry.path),
+      )
+
       if (isEmptyLocalized(dstVal)) {
         reason = 'missing'
       } else if (force) {
@@ -221,11 +231,17 @@ export function planDocumentTranslations(params: {
           meta.sh !== srcHash
         ) {
           reason = 'stale_auto'
+        } else if (sourceEdited && stillMatchesMachine) {
+          reason = 'stale_auto'
         } else if (translateCopies && stillMatchesMachine && isIdenticalPhraseCopy(srcVal, dstVal)) {
           reason = 'identical_copy'
         }
-      } else if (!meta && translateCopies && isIdenticalPhraseCopy(srcVal, dstVal)) {
-        reason = 'identical_copy'
+      } else if (!meta) {
+        if (sourceEdited) {
+          reason = 'source_edited'
+        } else if (translateCopies && isIdenticalPhraseCopy(srcVal, dstVal)) {
+          reason = 'identical_copy'
+        }
       }
 
       if (!reason) continue

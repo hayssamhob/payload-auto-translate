@@ -48,6 +48,20 @@ export interface QueuedTranslationTask {
   slug: string
   id?: string | number
   sourceLocale?: string
+  changedPaths?: string[]
+}
+
+function mergeTaskChangedPaths(
+  existing: QueuedTranslationTask | undefined,
+  incoming: QueuedTranslationTask,
+): QueuedTranslationTask {
+  if (!existing?.changedPaths?.length && !incoming.changedPaths?.length) {
+    return incoming
+  }
+  const merged = Array.from(
+    new Set([...(existing?.changedPaths || []), ...(incoming.changedPaths || [])]),
+  )
+  return { ...incoming, changedPaths: merged }
 }
 
 /**
@@ -57,6 +71,7 @@ export interface QueuedTranslationTask {
  */
 export class AsyncTranslationQueue {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly pendingTasks = new Map<string, QueuedTranslationTask>()
   private readonly inFlight = new Set<string>()
   private readonly pendingRerun = new Map<string, QueuedTranslationTask>()
   private readonly debounceMs: number
@@ -83,20 +98,24 @@ export class AsyncTranslationQueue {
       if (this.pendingRerun.size >= this.maxSize && !this.pendingRerun.has(key)) {
         return false
       }
-      this.pendingRerun.set(key, task)
+      this.pendingRerun.set(key, mergeTaskChangedPaths(this.pendingRerun.get(key), task))
       return true
     }
 
     const existingTimer = this.timers.get(key)
+    const mergedTask = mergeTaskChangedPaths(this.pendingTasks.get(key), task)
     if (existingTimer) {
       clearTimeout(existingTimer)
     } else if (this.timers.size >= this.maxSize) {
       return false
     }
 
+    this.pendingTasks.set(key, mergedTask)
     const timer = setTimeout(() => {
       this.timers.delete(key)
-      void this.execute(key, task)
+      const toRun = this.pendingTasks.get(key) || mergedTask
+      this.pendingTasks.delete(key)
+      void this.execute(key, toRun)
     }, this.debounceMs)
     timer.unref?.()
     this.timers.set(key, timer)
@@ -124,6 +143,7 @@ export class AsyncTranslationQueue {
   clear(): void {
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
+    this.pendingTasks.clear()
     this.pendingRerun.clear()
   }
 }
@@ -158,6 +178,7 @@ async function applyTranslationPlan(params: {
   fields: Field[]
   doc: Record<string, unknown>
   sourceLocale?: string
+  changedPaths?: string[]
   force?: boolean
 }): Promise<{
   patchData: Record<string, unknown>
@@ -165,13 +186,14 @@ async function applyTranslationPlan(params: {
   targetLocales: string[]
   metaUpdated: boolean
 }> {
-  const { options, kind, slug, fields, doc, sourceLocale, force } = params
+  const { options, kind, slug, fields, doc, sourceLocale, changedPaths, force } = params
   const plan = planDocumentTranslations({
     fields,
     doc,
     locales: options.locales,
     defaultSourceLocale: options.defaultSourceLocale,
     preferredSourceLocale: sourceLocale,
+    changedPaths: changedPaths && changedPaths.length > 0 ? new Set(changedPaths) : undefined,
     skipFields: options.skipFields,
     updateStaleAuto: options.updateStaleAuto,
     translateIdenticalPhraseCopies: options.translateIdenticalPhraseCopies,
@@ -282,12 +304,13 @@ export async function translateEntity(params: {
   entity: TargetEntityMeta
   id?: string | number
   sourceLocale?: string
+  changedPaths?: string[]
   force?: boolean
   req?: PayloadRequest
   isAsync?: boolean
   onStaleDoc?: () => void
 }): Promise<TranslateExecutionResult> {
-  const { payload, options, entity, id, sourceLocale, force, req, isAsync, onStaleDoc } = params
+  const { payload, options, entity, id, sourceLocale, changedPaths, force, req, isAsync, onStaleDoc } = params
 
   const draftFlag = entity.hasDrafts ? (req ? true : false) : undefined
 
@@ -324,6 +347,7 @@ export async function translateEntity(params: {
     fields: entity.fields,
     doc: full,
     sourceLocale,
+    changedPaths,
     force,
   })
 
